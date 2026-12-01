@@ -1571,7 +1571,7 @@ const QUESTIONS = [
     correct: 1,
     explanation: "Работа равна скалярному произведению силы на перемещение: $A=\\vec F\\cdot\\vec S_{12}=FS\\cos\\alpha$.",
     topic: "Работа и энергия",
-    image: "img/examplechatgpt.png"
+    image: "img/afs.png"
 },
 {
     question: "Что характеризует тангенциальное (касательное) ускорение?",
