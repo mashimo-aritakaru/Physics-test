@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Физика — подготовка к тесту</title>
+
+  <link rel="stylesheet" href="style.css">
+
+  <!-- KaTeX (онлайн). Если захочешь офлайн — скачай файлы и поменяй пути. -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+
+  <!-- Банк вопросов должен загружаться раньше логики -->
+  <script defer src="questions.js"></script>
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <div id="app">
+
+    <!-- ==================== ГЛАВНЫЙ ЭКРАН ==================== -->
+    <section id="screen-home" class="screen">
+      <h1>Физика — подготовка к тесту</h1>
+
+      <div class="cards">
+        <div class="card">
+          <h2>Полноценный тест</h2>
+          <p class="muted">30 вопросов · 20 минут · проходной балл 16 из 30</p>
+          <button id="btn-start-test" class="primary">Начать тест</button>
+          <p id="test-bank-warning" class="warning" hidden></p>
+        </div>
+
+        <div class="card">
+          <h2>Тренировка</h2>
+          <label>Тема
+            <select id="training-topic"></select>
+          </label>
+          <label>Количество вопросов
+            <input type="number" id="training-count" min="1" step="1" value="10" inputmode="numeric">
+          </label>
+          <button id="btn-start-training" class="primary">Начать тренировку</button>
+          <p id="training-warning" class="warning" hidden></p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Статистика</h2>
+        <div id="stats-content"></div>
+        <button id="btn-clear-stats" class="danger small">Очистить статистику</button>
+      </div>
+    </section>
+
+    <!-- ==================== ЭКРАН ПРОХОЖДЕНИЯ ==================== -->
+    <section id="screen-quiz" class="screen" hidden>
+      <header class="quiz-header">
+        <div class="quiz-top">
+          <span id="quiz-mode-title"></span>
+          <span id="quiz-timer" class="timer" hidden></span>
+          <button id="btn-quit" class="danger small">Завершить</button>
+        </div>
+        <div class="progress"><div id="quiz-progress-bar" class="progress-bar"></div></div>
+        <div id="quiz-counter" class="quiz-counter"></div>
+      </header>
+
+      <div id="quiz-body" class="card"></div>
+
+      <footer class="quiz-footer">
+        <button id="btn-prev">← Назад</button>
+        <button id="btn-skip">Пропустить</button>
+        <button id="btn-next">Далее →</button>
+      </footer>
+    </section>
+
+    <!-- ==================== ЭКРАН РЕЗУЛЬТАТОВ ==================== -->
+    <section id="screen-results" class="screen" hidden>
+      <h1 id="results-title">Результат</h1>
+
+      <div class="card">
+        <div id="results-summary"></div>
+        <button id="btn-toggle-review" class="small">Показать вопросы</button>
+        <div id="results-review" class="review" hidden></div>
+      </div>
+
+      <button id="btn-home" class="primary">На главную</button>
+    </section>
+
+  </div>
+</body>
+</html>
