@@ -1,19 +1,18 @@
 // =====================================================================
 //  ЛОГИКА САЙТА: тест, тренировка, результаты, статистика
+//  Поддержка вопросов с одним и с несколькими правильными ответами.
 // =====================================================================
 
-// ---------- Константы ----------
-const TEST_QUESTIONS = 30;      // сколько вопросов в полноценном тесте
-const TEST_SECONDS   = 20 * 60; // 20 минут
-const PASS_SCORE     = 16;      // проходной балл из 30
+const TEST_QUESTIONS = 30;
+const TEST_SECONDS   = 20 * 60;
+const PASS_SCORE     = 16;
 const STORAGE_KEY    = 'physics_trainer_v1';
-const MAX_HISTORY    = 200;     // ограничение размера истории
+const MAX_HISTORY    = 200;
 
-// ---------- Текущая сессия ----------
 let session = null;
 // session = {
 //   mode: 'test' | 'training',
-//   items: [ { source, options, correctIndex, chosen, answered } ],
+//   items: [ { source, options, correctIndices, multiple, chosen, answered } ],
 //   index: number,
 //   timeLeft: number|null,
 //   timerId: number|null
@@ -36,7 +35,6 @@ function sample(arr, n) {
   return shuffle(arr.slice()).slice(0, n);
 }
 
-// Рендер LaTeX-формул внутри элемента (если KaTeX загрузился)
 function renderMath(el) {
   if (typeof renderMathInElement !== 'function') return;
   try {
@@ -47,9 +45,7 @@ function renderMath(el) {
       ],
       throwOnError: false
     });
-  } catch (e) {
-    // если KaTeX не смог — просто оставляем текст как есть
-  }
+  } catch (e) { /* формулы просто останутся текстом */ }
 }
 
 function formatTime(seconds) {
@@ -58,8 +54,6 @@ function formatTime(seconds) {
   return m + ':' + (s < 10 ? '0' : '') + s;
 }
 
-// Проходной балл. Для стандартных 30 вопросов — 16,
-// при меньшем банке пропорционально уменьшается.
 function getPassThreshold(total) {
   if (total >= TEST_QUESTIONS) return PASS_SCORE;
   return Math.max(1, Math.round(total * PASS_SCORE / TEST_QUESTIONS));
@@ -72,7 +66,6 @@ function showScreen(name) {
   window.scrollTo(0, 0);
 }
 
-// Картинка вопроса с увеличением по клику
 function createQuestionImage(src) {
   const img = document.createElement('img');
   img.className = 'question-image';
@@ -96,9 +89,27 @@ function openImageModal(src) {
   document.body.appendChild(overlay);
 }
 
+// Приводим correct к массиву (поддержка старого формата correct: 2)
+function normalizeCorrect(correct) {
+  if (Array.isArray(correct)) return correct.slice();
+  if (typeof correct === 'number') return [correct];
+  return [];
+}
+
+// Правильно ли отвечен вопрос. Сравнение множеств индексов.
+function isAnswerCorrect(item) {
+  if (!item || !Array.isArray(item.chosen) || item.chosen.length === 0) return false;
+  if (item.chosen.length !== item.correctIndices.length) return false;
+  const chosenSet = new Set(item.chosen);
+  for (let i = 0; i < item.correctIndices.length; i++) {
+    if (!chosenSet.has(item.correctIndices[i])) return false;
+  }
+  return true;
+}
+
 
 // =====================================================================
-//  ХРАНИЛИЩЕ (localStorage)
+//  ХРАНИЛИЩЕ
 // =====================================================================
 
 function emptyData() {
@@ -115,42 +126,41 @@ function loadData() {
       tests: Array.isArray(parsed.tests) ? parsed.tests : [],
       trainings: Array.isArray(parsed.trainings) ? parsed.trainings : [],
       questionStats: (parsed.questionStats && typeof parsed.questionStats === 'object')
-        ? parsed.questionStats
-        : {}
+        ? parsed.questionStats : {}
     };
   } catch (e) {
-    // повреждённый localStorage — начинаем заново
     return emptyData();
   }
 }
 
 function saveData(data) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch (e) {
-    // например, переполнение или приватный режим — молча игнорируем
-  }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch (e) {}
 }
 
 
 // =====================================================================
-//  ПОДГОТОВКА ВОПРОСОВ (перемешивание без изменения QUESTIONS)
+//  ПОДГОТОВКА ВОПРОСОВ (перемешивание без изменения исходных объектов)
 // =====================================================================
 
-// Возвращает копию вопроса с перемешанными вариантами.
-// Исходный объект и его options/correct НЕ меняются.
 function prepareItem(original) {
+  const correctArray = normalizeCorrect(original.correct);
+  const correctSet = new Set(correctArray);
+
   const withFlags = original.options.map(function (text, i) {
-    return { text: text, isCorrect: i === original.correct };
+    return { text: text, isCorrect: correctSet.has(i) };
   });
   shuffle(withFlags);
+
+  const correctIndices = [];
+  withFlags.forEach(function (o, i) { if (o.isCorrect) correctIndices.push(i); });
 
   return {
     source: original,
     options: withFlags.map(function (o) { return o.text; }),
-    correctIndex: withFlags.findIndex(function (o) { return o.isCorrect; }),
-    chosen: null,   // индекс выбранного варианта в перемешанном массиве
-    answered: false // только для тренировки
+    correctIndices: correctIndices,
+    multiple: !!original.multiple || correctArray.length > 1,
+    chosen: [],   // массив выбранных индексов в перемешанном массиве
+    answered: false
   };
 }
 
@@ -197,7 +207,6 @@ function updateTrainingHint() {
   const input = document.getElementById('training-count');
   const requested = parseInt(input.value, 10) || 0;
   const warn = document.getElementById('training-warning');
-
   if (requested > pool.length) {
     warn.textContent = 'По выбранной теме доступно только ' + pool.length +
       ' вопрос(ов) — будет использовано ' + pool.length + '.';
@@ -214,7 +223,6 @@ function renderHomeStats() {
 
   const tests = data.tests;
   const trainings = data.trainings;
-
   const rows = [];
   rows.push(['Пройдено тестов', tests.length]);
 
@@ -222,14 +230,12 @@ function renderHomeStats() {
     let best = tests[0];
     let sumPercent = 0;
     let passedCount = 0;
-
     tests.forEach(function (t) {
       const p = t.correct / t.total;
       if (p > best.correct / best.total) best = t;
       sumPercent += p * 100;
       if (t.passed) passedCount++;
     });
-
     rows.push(['Лучший результат', best.correct + ' / ' + best.total]);
     rows.push(['Средний результат', Math.round(sumPercent / tests.length) + '%']);
     rows.push(['Зачётов', passedCount]);
@@ -246,22 +252,18 @@ function renderHomeStats() {
   rows.forEach(function (row) {
     const cell = document.createElement('div');
     cell.className = 'stat-cell';
-
     const value = document.createElement('div');
     value.className = 'stat-value';
     value.textContent = row[1];
-
     const label = document.createElement('div');
     label.className = 'stat-label';
     label.textContent = row[0];
-
     cell.appendChild(value);
     cell.appendChild(label);
     grid.appendChild(cell);
   });
   box.appendChild(grid);
 
-  // Проблемные вопросы (где чаще всего ошибались)
   const weak = Object.keys(data.questionStats)
     .map(function (key) { return { key: key, s: data.questionStats[key] }; })
     .filter(function (x) { return x.s && x.s.incorrect > 0; })
@@ -279,16 +281,13 @@ function renderHomeStats() {
     weak.forEach(function (x) {
       const row = document.createElement('div');
       row.className = 'weak-item';
-
       const text = document.createElement('span');
       text.className = 'weak-text';
       text.textContent = x.key;
       text.title = x.key;
-
       const count = document.createElement('span');
       count.className = 'weak-count';
       count.textContent = '✗ ' + x.s.incorrect;
-
       row.appendChild(text);
       row.appendChild(count);
       list.appendChild(row);
@@ -313,9 +312,7 @@ function startTest() {
     alert('Банк вопросов пуст. Добавьте вопросы в questions.js.');
     return;
   }
-
   const total = Math.min(TEST_QUESTIONS, QUESTIONS.length);
-
   session = {
     mode: 'test',
     items: prepareItems(QUESTIONS, total),
@@ -323,12 +320,10 @@ function startTest() {
     timeLeft: TEST_SECONDS,
     timerId: null
   };
-
   document.getElementById('quiz-mode-title').textContent = 'Полноценный тест';
   const timer = document.getElementById('quiz-timer');
   timer.hidden = false;
   timer.classList.remove('warning');
-
   showScreen('quiz');
   startTimer();
   renderQuiz();
@@ -336,10 +331,7 @@ function startTest() {
 
 function startTraining() {
   const pool = getTrainingPool();
-  if (pool.length === 0) {
-    alert('По выбранной теме нет вопросов.');
-    return;
-  }
+  if (pool.length === 0) { alert('По выбранной теме нет вопросов.'); return; }
 
   let requested = parseInt(document.getElementById('training-count').value, 10);
   if (!requested || requested < 1) requested = 1;
@@ -352,10 +344,8 @@ function startTraining() {
     timeLeft: null,
     timerId: null
   };
-
   document.getElementById('quiz-mode-title').textContent = 'Тренировка';
   document.getElementById('quiz-timer').hidden = true;
-
   showScreen('quiz');
   renderQuiz();
 }
@@ -396,13 +386,11 @@ function renderQuiz() {
   const total = session.items.length;
   const isLast = session.index === total - 1;
 
-  // Счётчик и прогресс
   document.getElementById('quiz-counter').textContent =
     'Вопрос ' + (session.index + 1) + ' из ' + total;
   document.getElementById('quiz-progress-bar').style.width =
     (((session.index + 1) / total) * 100) + '%';
 
-  // Тело вопроса
   const body = document.getElementById('quiz-body');
   body.innerHTML = '';
 
@@ -418,6 +406,14 @@ function renderQuiz() {
 
   const showFeedback = session.mode === 'training' && item.answered;
 
+  if (item.multiple && !showFeedback) {
+    const hint = document.createElement('div');
+    hint.className = 'muted small';
+    hint.style.marginBottom = '10px';
+    hint.textContent = 'Можно выбрать несколько вариантов.';
+    body.appendChild(hint);
+  }
+
   const optionsWrap = document.createElement('div');
   optionsWrap.className = 'options';
 
@@ -427,28 +423,50 @@ function renderQuiz() {
     btn.className = 'option';
     btn.textContent = text;
 
+    const isChosen = item.chosen.indexOf(i) !== -1;
+    const isCorrect = item.correctIndices.indexOf(i) !== -1;
+
     if (session.mode === 'test') {
-      if (item.chosen === i) btn.classList.add('selected');
+      if (isChosen) btn.classList.add('selected');
       btn.addEventListener('click', function () {
-        item.chosen = i;
-        // Обновляем выделение без полной перерисовки
-        Array.prototype.forEach.call(
-          optionsWrap.querySelectorAll('.option'),
-          function (b, bi) { b.classList.toggle('selected', bi === i); }
-        );
+        if (item.multiple) {
+          const idx = item.chosen.indexOf(i);
+          if (idx === -1) item.chosen.push(i);
+          else item.chosen.splice(idx, 1);
+        } else {
+          item.chosen = [i];
+        }
+        const buttons = optionsWrap.querySelectorAll('.option');
+        Array.prototype.forEach.call(buttons, function (b, bi) {
+          b.classList.toggle('selected', item.chosen.indexOf(bi) !== -1);
+        });
       });
     } else {
-      // Тренировка
+      // ---- Тренировка ----
       if (showFeedback) {
-        if (i === item.correctIndex) btn.classList.add('correct');
-        else if (i === item.chosen) btn.classList.add('wrong');
+        if (isCorrect) btn.classList.add('correct');
+        else if (isChosen) btn.classList.add('wrong');
         btn.disabled = true;
-      } else {
-        if (item.chosen === i) btn.classList.add('selected');
+      } else if (item.multiple) {
+        if (isChosen) btn.classList.add('selected');
         btn.addEventListener('click', function () {
-          item.chosen = i;
+          const idx = item.chosen.indexOf(i);
+          if (idx === -1) item.chosen.push(i);
+          else item.chosen.splice(idx, 1);
+          const buttons = optionsWrap.querySelectorAll('.option');
+          Array.prototype.forEach.call(buttons, function (b, bi) {
+            b.classList.toggle('selected', item.chosen.indexOf(bi) !== -1);
+          });
+          const cb = document.getElementById('btn-check');
+          if (cb) cb.disabled = item.chosen.length === 0;
+        });
+      } else {
+        // Одиночный выбор — как раньше: клик = мгновенный ответ
+        if (isChosen) btn.classList.add('selected');
+        btn.addEventListener('click', function () {
+          item.chosen = [i];
           item.answered = true;
-          renderQuiz(); // показываем обратную связь
+          renderQuiz();
         });
       }
     }
@@ -459,7 +477,23 @@ function renderQuiz() {
 
   body.appendChild(optionsWrap);
 
-  // Пояснение в тренировке — сразу после ответа
+  // Кнопка «Ответить» для multiple в тренировке (до фиксации ответа)
+  if (session.mode === 'training' && item.multiple && !item.answered) {
+    const checkBtn = document.createElement('button');
+    checkBtn.type = 'button';
+    checkBtn.id = 'btn-check';
+    checkBtn.className = 'primary';
+    checkBtn.style.marginTop = '14px';
+    checkBtn.style.width = '100%';
+    checkBtn.textContent = 'Ответить';
+    checkBtn.disabled = item.chosen.length === 0;
+    checkBtn.addEventListener('click', function () {
+      item.answered = true;
+      renderQuiz();
+    });
+    body.appendChild(checkBtn);
+  }
+
   if (showFeedback && item.source.explanation) {
     const exp = document.createElement('div');
     exp.className = 'explanation';
@@ -468,7 +502,6 @@ function renderQuiz() {
     renderMath(exp);
   }
 
-  // Кнопки навигации
   const btnPrev = document.getElementById('btn-prev');
   const btnSkip = document.getElementById('btn-skip');
   const btnNext = document.getElementById('btn-next');
@@ -525,13 +558,10 @@ function finishQuiz(byTimer) {
   const items = session.items;
   const mode = session.mode;
 
-  let correct = 0;
-  let incorrect = 0;
-  let skipped = 0;
-
+  let correct = 0, incorrect = 0, skipped = 0;
   items.forEach(function (item) {
-    if (item.chosen === null) skipped++;
-    else if (item.chosen === item.correctIndex) correct++;
+    if (!item.chosen || item.chosen.length === 0) skipped++;
+    else if (isAnswerCorrect(item)) correct++;
     else incorrect++;
   });
 
@@ -548,13 +578,11 @@ function finishQuiz(byTimer) {
 
   saveResult(result);
   session = null;
-
   showResults(result);
 }
 
 function saveResult(result) {
   const data = loadData();
-
   const entry = {
     date: result.date,
     total: result.total,
@@ -566,25 +594,20 @@ function saveResult(result) {
   if (result.mode === 'test') {
     entry.passed = result.correct >= getPassThreshold(result.total);
     data.tests.push(entry);
-    if (data.tests.length > MAX_HISTORY) {
-      data.tests = data.tests.slice(-MAX_HISTORY);
-    }
+    if (data.tests.length > MAX_HISTORY) data.tests = data.tests.slice(-MAX_HISTORY);
   } else {
     data.trainings.push(entry);
-    if (data.trainings.length > MAX_HISTORY) {
-      data.trainings = data.trainings.slice(-MAX_HISTORY);
-    }
+    if (data.trainings.length > MAX_HISTORY) data.trainings = data.trainings.slice(-MAX_HISTORY);
   }
 
-  // Статистика по каждому вопросу (ключ — текст вопроса)
   result.items.forEach(function (item) {
     const key = item.source.question;
     if (!data.questionStats[key]) {
       data.questionStats[key] = { correct: 0, incorrect: 0, skipped: 0 };
     }
     const s = data.questionStats[key];
-    if (item.chosen === null) s.skipped++;
-    else if (item.chosen === item.correctIndex) s.correct++;
+    if (!item.chosen || item.chosen.length === 0) s.skipped++;
+    else if (isAnswerCorrect(item)) s.correct++;
     else s.incorrect++;
   });
 
@@ -602,7 +625,6 @@ function showResults(result) {
   document.getElementById('results-title').textContent =
     result.mode === 'test' ? 'Результат теста' : 'Результат тренировки';
 
-  // ---- Сводка ----
   const summary = document.getElementById('results-summary');
   summary.innerHTML = '';
 
@@ -613,14 +635,12 @@ function showResults(result) {
 
   const details = document.createElement('div');
   details.className = 'result-details';
-
-  const lines = [
+  [
     ['Всего вопросов', result.total, ''],
     ['Правильных', result.correct, 'ok'],
     ['Неправильных', result.incorrect, 'bad'],
     ['Пропущенных', result.skipped, 'muted']
-  ];
-  lines.forEach(function (line) {
+  ].forEach(function (line) {
     const row = document.createElement('div');
     const l = document.createElement('span');
     l.textContent = line[0];
@@ -636,7 +656,6 @@ function showResults(result) {
   if (result.mode === 'test') {
     const threshold = getPassThreshold(result.total);
     const passed = result.correct >= threshold;
-
     const badge = document.createElement('div');
     badge.className = 'verdict ' + (passed ? 'pass' : 'fail');
     badge.textContent = passed ? 'ЗАЧЁТ' : 'НЕЗАЧЁТ';
@@ -654,14 +673,12 @@ function showResults(result) {
     summary.appendChild(hint);
   }
 
-  // ---- Просмотр вопросов (строится по кнопке) ----
   const review = document.getElementById('results-review');
   review.innerHTML = '';
   review.hidden = true;
 
   const toggleBtn = document.getElementById('btn-toggle-review');
   toggleBtn.textContent = 'Показать вопросы';
-
   let reviewBuilt = false;
   toggleBtn.onclick = function () {
     review.hidden = !review.hidden;
@@ -680,7 +697,6 @@ function buildReview(container, result) {
     const card = document.createElement('div');
     card.className = 'review-item';
 
-    // Заголовок: номер и статус
     const head = document.createElement('div');
     head.className = 'review-head';
 
@@ -688,10 +704,10 @@ function buildReview(container, result) {
     num.textContent = 'Вопрос ' + (idx + 1);
 
     const status = document.createElement('span');
-    if (item.chosen === null) {
+    if (!item.chosen || item.chosen.length === 0) {
       status.textContent = 'Пропущен';
       status.className = 'muted';
-    } else if (item.chosen === item.correctIndex) {
+    } else if (isAnswerCorrect(item)) {
       status.textContent = 'Верно';
       status.className = 'ok';
     } else {
@@ -703,19 +719,16 @@ function buildReview(container, result) {
     head.appendChild(status);
     card.appendChild(head);
 
-    // Текст вопроса
     const qText = document.createElement('div');
     qText.className = 'question-text';
     qText.textContent = item.source.question;
     card.appendChild(qText);
     renderMath(qText);
 
-    // Картинка
     if (item.source.image) {
       card.appendChild(createQuestionImage(item.source.image));
     }
 
-    // Варианты
     const list = document.createElement('div');
     list.className = 'options review-options';
 
@@ -724,8 +737,8 @@ function buildReview(container, result) {
       row.className = 'option review-option';
       row.textContent = text;
 
-      const isCorrect = i === item.correctIndex;
-      const isChosen = i === item.chosen;
+      const isCorrect = item.correctIndices.indexOf(i) !== -1;
+      const isChosen = item.chosen.indexOf(i) !== -1;
 
       if (isCorrect) row.classList.add('correct');
       else if (isChosen) row.classList.add('chosen');
@@ -748,7 +761,6 @@ function buildReview(container, result) {
 
     card.appendChild(list);
 
-    // Пояснение
     if (item.source.explanation) {
       const exp = document.createElement('div');
       exp.className = 'explanation';
@@ -776,24 +788,19 @@ function init() {
   renderHomeStats();
   updateTrainingHint();
 
-  // Главный экран
   document.getElementById('btn-start-test').addEventListener('click', startTest);
   document.getElementById('btn-start-training').addEventListener('click', startTraining);
   document.getElementById('btn-clear-stats').addEventListener('click', clearStats);
-
   document.getElementById('training-topic').addEventListener('change', updateTrainingHint);
   document.getElementById('training-count').addEventListener('input', updateTrainingHint);
 
-  // Экран прохождения
   document.getElementById('btn-prev').addEventListener('click', function () { moveTo(-1); });
   document.getElementById('btn-skip').addEventListener('click', function () { moveTo(1); });
   document.getElementById('btn-next').addEventListener('click', onNextClick);
   document.getElementById('btn-quit').addEventListener('click', onQuitClick);
 
-  // Результаты
   document.getElementById('btn-home').addEventListener('click', goHome);
 
-  // Предупреждение о размере банка
   const warn = document.getElementById('test-bank-warning');
   if (QUESTIONS.length < TEST_QUESTIONS) {
     warn.textContent = 'В банке сейчас ' + QUESTIONS.length + ' вопрос(ов). ' +
@@ -802,6 +809,4 @@ function init() {
   }
 }
 
-// defer-скрипты выполняются до DOMContentLoaded,
-// поэтому этот обработчик сработает всегда.
 document.addEventListener('DOMContentLoaded', init);
