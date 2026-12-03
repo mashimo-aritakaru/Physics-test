@@ -620,6 +620,10 @@ function finishQuiz(byTimer) {
   const items = session.items;
   const mode = session.mode;
 
+  const timeSpent = session.timeLeft != null
+    ? TEST_SECONDS - session.timeLeft
+    : TEST_SECONDS;
+
   let correct = 0, incorrect = 0, skipped = 0;
   items.forEach(function (item) {
     if (!item.chosen || item.chosen.length === 0) skipped++;
@@ -635,11 +639,18 @@ function finishQuiz(byTimer) {
     skipped: skipped,
     byTimer: !!byTimer,
     date: new Date().toISOString(),
-    items: items
+    items: items,
+    timeSpent: timeSpent
   };
 
   saveResult(result);
+
+  if (mode === 'test') {
+    submitToLeaderboard(result);
+  }
+
   session = null;
+
   showResults(result);
 }
 
@@ -838,6 +849,7 @@ function buildReview(container, result) {
 function goHome() {
   renderHomeStats();
   updateExcludedHint();
+  loadLeaderboard();
   showScreen('home');
 }
 
@@ -858,6 +870,7 @@ function init() {
   document.getElementById('excluded-topic').addEventListener('change', updateExcludedHint);
   document.getElementById('excluded-count').addEventListener('input', updateExcludedHint);
   document.getElementById('btn-clear-stats').addEventListener('click', clearStats);
+  document.getElementById('btn-refresh-leaderboard').addEventListener('click', loadLeaderboard);
   document.getElementById('training-topic').addEventListener('change', updateTrainingHint);
   document.getElementById('training-count').addEventListener('input', updateTrainingHint);
 
@@ -874,6 +887,80 @@ function init() {
       'Полноценный тест будет содержать столько же (нужно ' + TEST_QUESTIONS + ').';
     warn.hidden = false;
   }
+  loadLeaderboard();
+}
+// =====================================================================
+//  ЛИДЕРБОРД
+// =====================================================================
+
+function loadLeaderboard() {
+  const box = document.getElementById('leaderboard');
+  if (!box) return;
+  box.textContent = 'Загрузка…';
+
+  fetch('/api/leaderboard')
+    .then(function (r) { return r.ok ? r.json() : Promise.reject(r); })
+    .then(function (data) { renderLeaderboard(box, data.entries || []); })
+    .catch(function () {
+      box.innerHTML = '<span class="muted">Лидерборд недоступен (открыт локально или нет сети).</span>';
+    });
 }
 
+function renderLeaderboard(box, entries) {
+  box.innerHTML = '';
+  if (!entries.length) {
+    box.innerHTML = '<span class="muted">Пока никто не прошёл тест.</span>';
+    return;
+  }
+  const table = document.createElement('div');
+  table.className = 'leaderboard-table';
+  entries.slice(0, 20).forEach(function (e, i) {
+    const row = document.createElement('div');
+    row.className = 'leaderboard-row';
+
+    const rank = document.createElement('span');
+    rank.className = 'lb-rank';
+    rank.textContent = '#' + (i + 1);
+
+    const name = document.createElement('span');
+    name.className = 'lb-name';
+    name.textContent = e.name || 'Аноним';
+
+    const score = document.createElement('span');
+    score.className = 'lb-score';
+    score.textContent = e.correct + '/' + e.total + ' · ' + e.time + ' с';
+
+    row.appendChild(rank);
+    row.appendChild(name);
+    row.appendChild(score);
+    table.appendChild(row);
+  });
+  box.appendChild(table);
+}
+
+function submitToLeaderboard(result) {
+  // Отправляем только результаты полного теста (30 вопросов)
+  if (!result || result.mode !== 'test' || result.total !== TEST_QUESTIONS) return;
+
+  let name = '';
+  try { name = localStorage.getItem('physics_player_name') || ''; } catch (e) {}
+  if (!name) {
+    name = (prompt('Ваше имя для лидерборда:', 'Аноним') || 'Аноним')
+      .trim().slice(0, 20) || 'Аноним';
+    try { localStorage.setItem('physics_player_name', name); } catch (e) {}
+  }
+
+  fetch('/api/leaderboard', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: name,
+      correct: result.correct,
+      total: result.total,
+      time: result.timeSpent
+    })
+  })
+    .then(function () { loadLeaderboard(); })
+    .catch(function () { /* офлайн — молча */ });
+}
 document.addEventListener('DOMContentLoaded', init);
