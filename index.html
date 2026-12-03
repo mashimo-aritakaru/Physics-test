@@ -42,6 +42,18 @@
           <button id="btn-start-training" class="primary">Начать тренировку</button>
           <p id="training-warning" class="warning" hidden></p>
         </div>
+        <div class="card">
+          <h2>Тренировка «с выбросом»</h2>
+          <p class="muted small">Не попадаются вопросы, на которые вы уже ответили правильно.</p>
+          <label>Тема
+            <select id="excluded-topic"></select>
+          </label>
+          <label>Количество вопросов
+            <input type="number" id="excluded-count" min="1" step="1" value="10" inputmode="numeric">
+          </label>
+          <button id="btn-start-excluded" class="primary">Начать</button>
+          <p id="excluded-warning" class="muted small" hidden></p>
+        </div>
       </div>
 
       <div class="card">
