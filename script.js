@@ -173,26 +173,88 @@ function prepareItems(pool, count) {
 //  ГЛАВНЫЙ ЭКРАН
 // =====================================================================
 
-function buildTopicSelect() {
-  const sel = document.getElementById('training-topic');
+function fillTopicSelect(sel) {
   const topics = [];
   QUESTIONS.forEach(function (q) {
     if (topics.indexOf(q.topic) === -1) topics.push(q.topic);
   });
   topics.sort();
-
   sel.innerHTML = '';
   const all = document.createElement('option');
   all.value = '__all__';
   all.textContent = 'Все темы';
   sel.appendChild(all);
-
   topics.forEach(function (t) {
     const o = document.createElement('option');
     o.value = t;
     o.textContent = t;
     sel.appendChild(o);
   });
+}
+
+function buildTopicSelect() {
+  fillTopicSelect(document.getElementById('training-topic'));
+  fillTopicSelect(document.getElementById('excluded-topic'));
+}
+
+// Пул вопросов, на которые ещё не было ни одного правильного ответа
+function getExcludedPool() {
+  const topic = document.getElementById('excluded-topic').value;
+  const data = loadData();
+  return QUESTIONS.filter(function (q) {
+    if (topic !== '__all__' && q.topic !== topic) return false;
+    const s = data.questionStats[q.question];
+    return !s || !s.correct || s.correct === 0;
+  });
+}
+
+function updateExcludedHint() {
+  const pool = getExcludedPool();
+  const input = document.getElementById('excluded-count');
+  const warn = document.getElementById('excluded-warning');
+  const requested = parseInt(input.value, 10) || 0;
+
+  warn.hidden = false;
+
+  if (pool.length === 0) {
+    warn.className = 'warning';
+    warn.textContent = 'По выбранной теме все вопросы уже отвечены правильно. ' +
+      'Сбросьте статистику или добавьте новые вопросы.';
+    return;
+  }
+
+  if (requested > pool.length) {
+    warn.className = 'warning';
+    warn.textContent = 'Доступно только ' + pool.length +
+      ' неотвеченных вопрос(ов) — будет использовано ' + pool.length + '.';
+  } else {
+    warn.className = 'muted small';
+    warn.textContent = 'Доступно неотвеченных: ' + pool.length + '.';
+  }
+}
+
+function startExcludedTraining() {
+  const pool = getExcludedPool();
+  if (pool.length === 0) {
+    alert('По выбранной теме все вопросы уже отвечены правильно.');
+    return;
+  }
+  let requested = parseInt(document.getElementById('excluded-count').value, 10);
+  if (!requested || requested < 1) requested = 1;
+  const total = Math.min(requested, pool.length);
+
+  session = {
+    mode: 'training',   // ведёт себя как обычная тренировка (общая логика)
+    items: prepareItems(pool, total),
+    index: 0,
+    timeLeft: null,
+    timerId: null
+  };
+
+  document.getElementById('quiz-mode-title').textContent = 'Тренировка с выбросом';
+  document.getElementById('quiz-timer').hidden = true;
+  showScreen('quiz');
+  renderQuiz();
 }
 
 function getTrainingPool() {
@@ -775,6 +837,7 @@ function buildReview(container, result) {
 
 function goHome() {
   renderHomeStats();
+  updateExcludedHint();
   showScreen('home');
 }
 
@@ -787,9 +850,13 @@ function init() {
   buildTopicSelect();
   renderHomeStats();
   updateTrainingHint();
+  updateExcludedHint();
 
   document.getElementById('btn-start-test').addEventListener('click', startTest);
   document.getElementById('btn-start-training').addEventListener('click', startTraining);
+  document.getElementById('btn-start-excluded').addEventListener('click', startExcludedTraining);
+  document.getElementById('excluded-topic').addEventListener('change', updateExcludedHint);
+  document.getElementById('excluded-count').addEventListener('input', updateExcludedHint);
   document.getElementById('btn-clear-stats').addEventListener('click', clearStats);
   document.getElementById('training-topic').addEventListener('change', updateTrainingHint);
   document.getElementById('training-count').addEventListener('input', updateTrainingHint);
